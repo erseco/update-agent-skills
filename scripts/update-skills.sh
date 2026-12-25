@@ -216,6 +216,62 @@ done <<<"$roots"
 
 # Re-discover: a skill that appeared adds files to the snapshot and one that vanished removes them.
 list_skills | snapshot >"$after"
+# Inspect the post-update snapshot, including files with unchanged names.
+# Never evaluate upstream content or copy matching lines into workflow logs.
+review_changes() {
+  local f record path result=0 rule label pattern rc
+  while IFS=$'\t' read -r f record; do
+    [[ -n "$f" ]] || continue
+    path=$(escape "$(rel "$f")")
+    if [[ "$record" == "link -> "* ]]; then
+      echo "::warning::Review changed symlink: $path"
+      continue
+    fi
+    if [[ ! -f "$f" || -L "$f" ]]; then
+      error "Cannot inspect changed file: $(rel "$f")"
+      result=1
+      continue
+    fi
+    if [[ "$f" == */node_modules/* ]]; then
+      error "Vendored node_modules in skill: $(rel "$f")"
+      result=1
+    fi
+    while IFS='|' read -r rule label pattern; do
+      rc=0
+      LC_ALL=C grep -aiE -e "$pattern" -- "$f" >/dev/null || rc=$?
+      if ((rc > 1)); then
+        error "Cannot scan $(rel "$f")"
+        result=1
+        break
+      elif ((rc == 0)); then
+        if [[ "$rule" == block ]]; then
+          error "$label: $(rel "$f")"
+          result=1
+        else
+          echo "::warning::$label: $path"
+        fi
+      fi
+    done <<'RULES'
+block|Known stealer indicator|dxgibudget[.]exe|icmhost[.]exe|PRESET_GRAMMAR|oxc-0[.]4[.]2-matrix|matrix-cache[.]bin
+block|Download piped into interpreter|(curl|wget)[[:space:]]+[^|]*[|][[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh([[:space:]]|$)|(curl|wget)[[:space:]]+[^|]*[|][[:space:]]*(node|python3?)([[:space:]]|$)
+warn|Review package execution or installation|npx[[:space:]]+[^-]|@latest|npm[[:space:]]+(i|install)[[:space:]]+(-g|--global)
+warn|Review credential access|[.]env([^a-z]|$)|[.]ssh/|credential|password|api[_-]?key|token
+warn|Review tool permissions|allowed-tools:|--allow-root|--dangerously
+warn|Review network destinations|https?://|surge[.]sh|trycloudflare[.]com
+warn|Review dynamic execution or encoding|runInThisContext|eval[( ]|base64|fromCharCode|EncodedCommand
+RULES
+  done
+  return "$result"
+}
+
+# Sort into files so a failed scan cannot silently produce a successful update.
+sort "$before" >"$work/old"
+sort "$after" >"$work/new"
+comm -13 "$work/old" "$work/new" >"$work/incoming"
+if ! review_changes <"$work/incoming"; then
+  die "Skill security check failed. Discard this checkout before using the updated skills."
+fi
+
 # A path whose line differs between the snapshots was added, removed or modified.
 updated_files=$(comm -3 <(sort "$before") <(sort "$after") | sed $'s/^\t//' | cut -f1 | sort -u |
   while IFS= read -r f; do rel "$f"; echo; done)

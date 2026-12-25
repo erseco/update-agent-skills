@@ -329,3 +329,18 @@ actionlint
 ## License
 
 [MIT](LICENSE)
+
+## Security review of incoming files
+
+After a real update, the action scans added and modified skill files before
+publishing outputs. It fails on known stealer markers, vendored node_modules
+files and common curl/wget pipelines into interpreters. Warnings flag changed
+links, network destinations (including existing URLs in edited files), package
+installation, credentials, tool permissions and dynamic execution. Annotations
+identify the rule and path without quoting matching content.
+
+This is a heuristic check. Documentation examples can trigger it and obfuscated
+payloads can escape it. It does not inspect unchanged files, follow symlinks,
+or fetch changes for dry runs. Run on a disposable checkout, discard it on
+failure and never commit or execute downloaded files in an always-run step.
+Keep human review of upstream changes and use a read-only token when possible.
